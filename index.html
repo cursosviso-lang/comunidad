@@ -1,0 +1,29 @@
+const admin = require('firebase-admin');
+const serviceAccount = require('./serviceAccountKey.json');
+
+// Conectamos tu computadora con tu cuenta de Firebase
+admin.initializeApp({
+  credential: admin.credential.cert(serviceAccount)
+});
+
+const db = admin.firestore();
+const fcm = admin.messaging(); // Esta es la herramienta para enviar notificaciones
+
+console.log("¡Servidor encendido! Esperando nuevos mensajes...");
+
+// Le decimos al servidor que vigile la colección de "mensajes"
+db.collectionGroup('mensajes').onSnapshot(snapshot => {
+  snapshot.docChanges().forEach(change => {
+    // Si el cambio es un mensaje "añadido" (nuevo)
+    if (change.type === 'added') {
+      const nuevoMensaje = change.doc.data();
+      
+      console.log("🔔 ¡Se detectó un nuevo mensaje en la base de datos!");
+      console.log("Texto:", nuevoMensaje.texto);
+      console.log("Emisor ID:", nuevoMensaje.emisorId);
+      console.log("-----------------------------------------");
+      
+      // En el siguiente paso aquí pondremos el código que manda la notificación al celular
+    }
+  });
+})
