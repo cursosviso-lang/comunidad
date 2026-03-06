@@ -1,29 +1,888 @@
-const admin = require('firebase-admin');
-const serviceAccount = require('./serviceAccountKey.json');
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Comunidad y Marketplace</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; padding: 0; margin: 0; background-color: #f0f2f5; -webkit-tap-highlight-color: transparent; overscroll-behavior-y: contain; }
+        * { box-sizing: border-box; }
+        input, button, textarea, select { padding: 12px; width: 100%; border-radius: 8px; border: 1px solid #ccc; font-size: 15px; margin-bottom: 10px;}
+        
+        .container { padding: 15px; }
+        #main-app, .modal-pantalla, #visor-imagen-modal { display: none; }
+        
+        .box { background: white; padding: 20px; border-radius: 12px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+        .btn-primario { background-color: #007bff; color: white; font-weight: bold; border: none; cursor: pointer; padding: 12px; border-radius: 8px; }
+        .btn-verde { background-color: #28a745; color: white; border: none; cursor: pointer; font-weight: bold;}
+        .btn-primario:disabled, .btn-verde:disabled { opacity: 0.6; cursor: not-allowed; }
+        .link-azul { display: block; text-align: right; font-size: 13px; color: #007bff; cursor: pointer; margin-bottom: 15px;}
 
-// Conectamos tu computadora con tu cuenta de Firebase
-admin.initializeApp({
-  credential: admin.credential.cert(serviceAccount)
-});
+        /* Spinner de Carga Inicial */
+        #loader-global { position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(255,255,255,0.95); z-index:99999; display:flex; flex-direction:column; justify-content:center; align-items:center; }
+        .spinner { border: 4px solid #e4e6eb; border-top: 4px solid #1877f2; border-radius: 50%; width: 45px; height: 45px; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
 
-const db = admin.firestore();
-const fcm = admin.messaging(); // Esta es la herramienta para enviar notificaciones
+        /* Encabezado General */
+        .header-top { background: white; padding: 15px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 1px 2px rgba(0,0,0,0.1); position: sticky; top: 0; z-index: 100;}
+        .header-top h2 { margin: 0; font-size: 18px; }
+        .header-top .icon-btn { background: #e4e6eb; border: none; border-radius: 50%; width: 40px; height: 40px; font-size: 18px; cursor: pointer; margin-left: 5px; padding: 0; position: relative; display: inline-flex; justify-content: center; align-items: center;}
+        
+        /* Badges de Notificación mejorados */
+        #badge-notif, #badge-campana { display: none; position: absolute; top: -2px; right: -2px; background: #e41e3f; border: 2px solid white; border-radius: 50%; width: 14px; height: 14px; }
 
-console.log("¡Servidor encendido! Esperando nuevos mensajes...");
+        /* Navegación Inferior (Tabs) */
+        .bottom-nav { position: fixed; bottom: 0; left: 0; width: 100%; background: white; display: flex; border-top: 1px solid #ddd; z-index: 100; box-shadow: 0 -1px 5px rgba(0,0,0,0.05);}
+        .nav-tab { flex: 1; padding: 10px 0; text-align: center; font-size: 13px; font-weight: bold; color: #65676b; border: none; background: none; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 4px; border-radius: 0; margin: 0;}
+        .nav-tab.activo { color: #1877f2; }
+        .nav-tab span { font-size: 20px; }
+        
+        .app-views { padding-bottom: 70px; }
 
-// Le decimos al servidor que vigile la colección de "mensajes"
-db.collectionGroup('mensajes').onSnapshot(snapshot => {
-  snapshot.docChanges().forEach(change => {
-    // Si el cambio es un mensaje "añadido" (nuevo)
-    if (change.type === 'added') {
-      const nuevoMensaje = change.doc.data();
-      
-      console.log("🔔 ¡Se detectó un nuevo mensaje en la base de datos!");
-      console.log("Texto:", nuevoMensaje.texto);
-      console.log("Emisor ID:", nuevoMensaje.emisorId);
-      console.log("-----------------------------------------");
-      
-      // En el siguiente paso aquí pondremos el código que manda la notificación al celular
-    }
-  });
-})
+        /* Pull to Refresh Indicador */
+        #ptr-container { text-align: center; overflow: hidden; height: 0; transition: height 0.2s ease-out; background: #e4e6eb; display: flex; align-items: center; justify-content: center; color: #65676b; font-weight: bold; font-size: 14px; }
+        #loading-more-posts { text-align: center; padding: 15px; color: #65676b; font-weight: bold; font-size: 14px; display: none; }
+
+        /* --- FEED DE PUBLICACIONES --- */
+        .crear-post-box { background: white; padding: 15px; margin-bottom: 10px; box-shadow: 0 1px 2px rgba(0,0,0,0.1); display: flex; gap: 10px; align-items: center;}
+        .crear-post-box input { margin: 0; border-radius: 20px; background: #f0f2f5; border: none; padding: 10px 15px; cursor: pointer;}
+        
+        .post-card { background: white; margin-bottom: 10px; padding: 15px 15px 5px 15px; box-shadow: 0 1px 2px rgba(0,0,0,0.1); }
+        .post-header { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+        
+        .post-avatar { width: 40px; height: 40px; border-radius: 50%; background: #007bff; color: white; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 18px; flex-shrink: 0; overflow: hidden; cursor: pointer;}
+        .post-avatar img { width: 100%; height: 100%; object-fit: cover; }
+        
+        .post-info-user { display: flex; flex-direction: column; flex-grow: 1; }
+        .post-nombre { font-weight: bold; font-size: 15px; color: #050505; margin: 0; cursor: pointer;}
+        .post-fecha { font-size: 12px; color: #65676b; margin: 0;}
+        
+        /* SISTEMA "VER MÁS" */
+        .post-texto { font-size: 15px; color: #050505; margin: 0 0 5px 0; white-space: pre-wrap; word-wrap: break-word;}
+        .post-texto.truncado { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .btn-ver-mas { color: #65676b; font-weight: bold; cursor: pointer; border: none; background: none; padding: 0 0 10px 0; font-size: 15px; text-align: left; width: 100%; display: block;}
+
+        .post-imagen { width: 100%; max-height: 400px; object-fit: cover; border-radius: 8px; margin-bottom: 10px; cursor: pointer;}
+        
+        .post-estadisticas { display: flex; justify-content: space-between; font-size: 13px; color: #65676b; padding-bottom: 10px; margin-bottom: 5px;}
+        .post-acciones { display: flex; justify-content: space-between; border-top: 1px solid #ced0d4; padding-top: 5px;}
+        .btn-post-accion { flex: 1; background: transparent; border: none; padding: 8px 0; font-weight: bold; color: #65676b; font-size: 14px; border-radius: 4px; cursor: pointer; display: flex; justify-content: center; align-items: center; gap: 5px; margin: 0;}
+        .btn-post-accion.like-activo { color: #1877f2; }
+        
+        /* --- ESTILOS DE COMENTARIOS --- */
+        #lista-comentarios-container { flex-grow: 1; overflow-y: auto; padding: 15px; background: white; }
+        .comentario-wrapper { display: flex; gap: 10px; margin-bottom: 18px; width: 100%; }
+        .comentario-cuerpo { flex: 1; min-width: 0; }
+        .comentario-burbuja { background: #f0f2f5; padding: 10px 12px; border-radius: 18px; display: inline-block; width: fit-content; max-width: 100%; }
+        .comentario-autor { font-weight: bold; font-size: 13px; color: #050505; margin: 0 0 3px 0; cursor: pointer; }
+        .comentario-texto { font-size: 14px; color: #050505; margin: 0; white-space: pre-wrap; word-break: normal !important; overflow-wrap: break-word !important; }
+        
+        .comentario-acciones { display: flex; gap: 15px; font-size: 13px; color: #65676b; font-weight: bold; margin-top: 4px; margin-left: 10px; align-items: center; flex-wrap: wrap;}
+        .btn-com-accion { background: transparent; border: none; padding: 0; margin: 0; color: #65676b; font-weight: bold; font-size: 13px; cursor: pointer; }
+        .btn-com-accion.like-activo { color: #1877f2; }
+        .tag-azul { color: #1877f2; font-weight: bold; cursor: pointer; background: #e7f3ff; padding: 0 4px; border-radius: 4px; }
+
+        /* --- MARKETPLACE --- */
+        .barra-busqueda { display: flex; padding: 10px 15px; background: white; }
+        .barra-busqueda input { margin: 0; border-radius: 20px; background: #f0f2f5; border: none; padding: 10px 15px; }
+        .menu-categorias { display: flex; overflow-x: auto; padding: 10px 15px; background: white; border-bottom: 1px solid #ddd; white-space: nowrap; gap: 10px;}
+        .menu-categorias::-webkit-scrollbar { display: none; }
+        .btn-cat { background: #e4e6eb; border: none; padding: 8px 15px; border-radius: 20px; font-weight: bold; cursor: pointer; font-size: 14px;}
+        .btn-cat.activa { background: #e7f3ff; color: #1877f2; }
+
+        #lista-productos { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 10px 15px; }
+        .producto-card { background: white; border-radius: 8px; overflow: hidden; box-shadow: 0 1px 2px rgba(0,0,0,0.1); display: flex; flex-direction: column; cursor: pointer;}
+        .producto-card img { width: 100%; height: 160px; object-fit: cover; }
+        .producto-info { padding: 10px; flex-grow: 1; display: flex; flex-direction: column; pointer-events: none; }
+        .producto-precio { font-weight: bold; font-size: 16px; margin: 0 0 5px 0; color: #333;}
+        .producto-titulo { font-size: 14px; color: #65676b; margin: 0 0 5px 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        
+        .btn-accion-prod { padding: 12px; border-radius: 8px; font-weight: bold; cursor: pointer; border: none; width: 100%; font-size: 15px; display: block; text-align: center;}
+        .btn-mensaje { background-color: #e7f3ff; color: #1877f2; }
+        .btn-eliminar { background-color: #fee2e2; color: #dc2626; }
+        .btn-reportar { background-color: #fff3cd; color: #856404; border: 1px solid #ffeeba; margin-top: 10px; }
+
+        /* --- PANTALLAS MODALES --- */
+        .modal-pantalla { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: #f0f2f5; z-index: 1000; flex-direction: column; }
+        .modal-header { background: white; padding: 15px; display: flex; align-items: center; border-bottom: 1px solid #ddd; font-weight: bold; font-size: 18px; box-shadow: 0 1px 2px rgba(0,0,0,0.05);}
+        .btn-cerrar-modal { background: none; border: none; font-size: 24px; cursor: pointer; padding: 0 15px 0 0; color: #333; width: auto; margin:0;}
+
+        /* Chat y Mensajes Privados */
+        .chat-item { background: white; padding: 15px; border-bottom: 1px solid #ddd; cursor: pointer; display: flex; align-items: center; font-size: 15px; color: #333;}
+        .chat-item.nuevo { background: #e7f3ff; border-left: 4px solid #1877f2; font-weight: bold; }
+        #chat-mensajes { flex-grow: 1; padding: 15px; overflow-y: auto; display: flex; flex-direction: column; background: #fff; }
+        .msj { max-width: 75%; padding: 10px 15px; border-radius: 18px; margin-bottom: 10px; word-wrap: break-word; font-size: 15px;}
+        .msj-mio { background: #0084ff; color: white; align-self: flex-end; border-bottom-right-radius: 4px; }
+        .msj-otro { background: #e4e6eb; color: black; align-self: flex-start; border-bottom-left-radius: 4px; }
+        .msj img { max-width: 100%; border-radius: 10px; margin-top: 5px; cursor: pointer; }
+        
+        .chat-input-area { display: flex; padding: 10px; background: white; border-top: 1px solid #ddd; align-items: center; gap: 8px;}
+        .chat-input-area input { flex-grow: 1; margin: 0; border-radius: 20px; padding: 10px 15px; background: #f0f2f5; border: none;}
+        .btn-chat-accion { width: 40px; height: 40px; border-radius: 50%; border: none; font-size: 18px; cursor: pointer; margin: 0; padding: 0; display: flex; align-items: center; justify-content: center;}
+        
+        /* Visor de Imágenes */
+        #visor-imagen-modal { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.9); z-index: 3000; justify-content: center; align-items: center; flex-direction: column;}
+        #visor-img { max-width: 95%; max-height: 80%; border-radius: 8px; }
+        #btn-cerrar-visor { position: absolute; top: 20px; right: 20px; background: rgba(255,255,255,0.2); color: white; border: none; border-radius: 50%; width: 40px; height: 40px; font-size: 20px; cursor: pointer; margin: 0; padding: 0;}
+
+        /* Detalles Producto */
+        .detalle-scroll { overflow-y: auto; background: white; flex-grow: 1; padding-bottom: 130px; }
+        .detalle-footer { position: fixed; bottom: 0; width: 100%; background: white; padding: 15px; border-top: 1px solid #ddd; box-shadow: 0 -2px 5px rgba(0,0,0,0.05); }
+
+        /* Alertas y Modales Personalizados */
+        .alerta-overlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 9999; align-items: center; justify-content: center; }
+        .alerta-box { background: white; padding: 20px; border-radius: 12px; width: 85%; max-width: 350px; text-align: left; box-shadow: 0 4px 15px rgba(0,0,0,0.2); }
+        .alerta-box p { margin: 0 0 20px 0; font-size: 16px; color: #333; line-height: 1.4; word-wrap: break-word;}
+        .alerta-acciones { display: flex; justify-content: flex-end; gap: 15px; }
+        .btn-alerta-ok { background: transparent; color: #1877f2; border: none; font-weight: bold; font-size: 15px; cursor: pointer; padding: 8px; text-transform: uppercase; width: auto;}
+        .btn-alerta-cancel { background: transparent; color: #666; border: none; font-weight: bold; font-size: 15px; cursor: pointer; padding: 8px; text-transform: uppercase; width: auto;}
+    </style>
+</head>
+<body>
+
+    <div id="loader-global">
+        <div class="spinner"></div>
+        <p style="color:#1877f2; font-weight:bold; margin-top:15px;">Cargando comunidad...</p>
+    </div>
+
+    <div id="modal-alerta" class="alerta-overlay"><div class="alerta-box"><p id="alerta-texto"></p><div class="alerta-acciones"><button id="btn-alerta-ok" class="btn-alerta-ok">Aceptar</button></div></div></div>
+    <div id="modal-confirmacion" class="alerta-overlay"><div class="alerta-box"><p id="confirmacion-texto"></p><div class="alerta-acciones"><button id="btn-confirm-cancel" class="btn-alerta-cancel">Cancelar</button><button id="btn-confirm-ok" class="btn-alerta-ok">Aceptar</button></div></div></div>
+
+    <div id="modal-compartir" class="alerta-overlay">
+        <div class="alerta-box" style="text-align:center;">
+            <h3 style="margin-top:0; color:#333;">Compartir Publicación</h3>
+            <button id="btn-share-whatsapp" class="btn-verde" style="margin-bottom:10px; width:100%; padding:12px; border-radius:8px;">🟢 Enviar por WhatsApp</button>
+            <button id="btn-share-copiar" class="btn-primario" style="background:#e4e6eb; color:#333; width:100%; margin-bottom:15px;">📄 Copiar Texto y Link</button>
+            <div style="border-top: 1px solid #ddd; padding-top: 15px;">
+                <button class="btn-alerta-cancel" onclick="document.getElementById('modal-compartir').style.display='none'" style="width:100%; text-align:center; padding:0;">Cancelar</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="modal-ver-perfil" class="alerta-overlay">
+        <div class="alerta-box" style="text-align:center; padding: 30px 20px;">
+            <div id="ver-perfil-avatar" class="post-avatar" style="width:90px; height:90px; font-size:35px; margin: 0 auto 15px auto;">U</div>
+            <h3 id="ver-perfil-nombre" style="margin:0 0 10px 0; color:#050505;">Cargando...</h3>
+            <p id="ver-perfil-bio" style="color:#65676b; font-size:15px; margin-bottom:20px; white-space:pre-wrap;">Sin información adicional.</p>
+            <button id="btn-perfil-mensaje" class="btn-primario" style="width:100%; margin-bottom:10px; display:none;">✉️ Enviar Mensaje</button>
+            <button class="btn-alerta-cancel" onclick="document.getElementById('modal-ver-perfil').style.display='none'" style="width:100%; background:#e4e6eb; color:#333; border-radius:8px;">Cerrar Perfil</button>
+        </div>
+    </div>
+
+    <div id="login-section" class="container">
+        <div class="box" style="text-align: center;">
+            <h2>Bienvenido</h2>
+            <p>Inicia sesión o regístrate para entrar</p>
+            <input type="text" id="username-input" placeholder="Tu Nombre o Apodo (Solo para registro)">
+            <input type="email" id="email-input" placeholder="Tu correo electrónico">
+            <input type="password" id="password-input" placeholder="Tu contraseña">
+            <a id="btn-recuperar" class="link-azul">¿Olvidaste tu contraseña?</a>
+            <button id="btn-login" class="btn-primario" style="width: 100%; margin-bottom: 10px;">Iniciar Sesión</button>
+            <button id="btn-register" class="btn-verde" style="width: 100%; padding: 12px; border-radius: 8px;">Crear Cuenta Nueva</button>
+        </div>
+    </div>
+
+    <div id="main-app">
+        <div class="header-top">
+            <h2 id="titulo-header">Publicaciones</h2>
+            <div>
+                <button id="btn-abrir-notif" class="icon-btn">🔔<span id="badge-campana"></span></button>
+                <button id="btn-abrir-inbox" class="icon-btn">✉️<span id="badge-notif"></span></button>
+                <button id="btn-logout" class="icon-btn" style="font-size: 14px; background: #fee2e2; color: red;">Salir</button>
+            </div>
+        </div>
+        
+        <div id="ptr-container">↻ Suelta para actualizar</div>
+
+        <div class="app-views">
+            <div id="feed-view">
+                <div class="crear-post-box">
+                    <div class="post-avatar" id="mi-avatar-feed" style="width:35px; height:35px; font-size:14px;">U</div>
+                    <input type="text" id="btn-abrir-crear-post" placeholder="¿Qué estás pensando?" readonly>
+                </div>
+                
+                <div id="lista-posts"></div>
+                <div id="loading-more-posts">↻ Cargando más publicaciones...</div>
+            </div>
+
+            <div id="marketplace-view" style="display: none;">
+                <div style="padding: 10px 15px; background:white; display:flex; justify-content:space-between; align-items:center;">
+                    <span style="font-weight:bold; font-size:18px;">Marketplace</span>
+                    <button id="btn-toggle-vender" class="icon-btn" style="background:#e7f3ff; color:#1877f2; border-radius:8px; width:auto; padding:0 15px;">➕ Vender</button>
+                </div>
+                <div class="barra-busqueda"><input type="text" id="buscador-input" placeholder="Buscar en Marketplace..."></div>
+                <div class="menu-categorias" id="filtro-categorias">
+                    <button class="btn-cat activa" data-cat="Todos">Todos</button>
+                    <button class="btn-cat" data-cat="Vehículos">Vehículos</button>
+                    <button class="btn-cat" data-cat="Electrónica">Electrónica</button>
+                    <button class="btn-cat" data-cat="Muebles">Muebles</button>
+                    <button class="btn-cat" data-cat="Ropa">Ropa</button>
+                    <button class="btn-cat" data-cat="Varios">Varios</button>
+                </div>
+                <div id="lista-productos"></div>
+            </div>
+
+            <div id="perfil-view" style="display: none; padding: 15px;">
+                <div class="box" style="text-align: center;">
+                    <h3 style="margin-top:0;">Mi Perfil</h3>
+                    <div style="display:flex; justify-content:center; margin-bottom:15px;">
+                        <div id="preview-avatar-perfil" class="post-avatar" style="width:100px; height:100px; font-size:40px;">U</div>
+                    </div>
+                    
+                    <input type="file" id="foto-perfil-input" accept="image/*" style="display:none;">
+                    <button class="btn-chat-accion" style="background:#e4e6eb; color:#333; width:100%; border-radius:8px; margin-bottom:15px; padding:10px;" onclick="document.getElementById('foto-perfil-input').click()">📷 Cambiar mi Foto</button>
+                    
+                    <p style="text-align:left; font-size:13px; color:#666; margin:0 0 5px 5px;">Tu Nombre o Apodo:</p>
+                    <input type="text" id="input-perfil-nombre" placeholder="Tu Nombre">
+                    
+                    <p style="text-align:left; font-size:13px; color:#666; margin:0 0 5px 5px;">Tu Biografía (Opcional):</p>
+                    <textarea id="input-perfil-bio" placeholder="Cuenta un poco sobre ti..." rows="4"></textarea>
+                    
+                    <button id="btn-guardar-perfil" class="btn-primario" style="background:#1877f2; margin-top:10px; width:100%;">Guardar Cambios</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="bottom-nav">
+            <button class="nav-tab activo" id="tab-feed"><span>📰</span>Publicaciones</button>
+            <button class="nav-tab" id="tab-market"><span>🛒</span>Marketplace</button>
+            <button class="nav-tab" id="tab-perfil"><span>👤</span>Perfil</button>
+        </div>
+    </div>
+
+    <div id="seccion-crear-post" class="modal-pantalla">
+        <div class="modal-header"><button id="btn-cancelar-post" class="btn-cerrar-modal">←</button><span>Crear Publicación</span></div>
+        <div class="container" style="overflow-y: auto;">
+            <textarea id="texto-post" placeholder="¿Qué estás pensando?" rows="5" style="border:none; font-size:18px; resize:none;"></textarea>
+            <input type="file" id="foto-post-input" accept="image/*" style="display:none;">
+            <img id="preview-post" style="display:none; width: 100%; border-radius: 8px; margin-bottom: 10px; max-height: 250px; object-fit: cover;">
+            
+            <button class="btn-chat-accion" style="background:#e4e6eb; color:#333; width:100%; border-radius:8px; margin-bottom:15px; padding:10px;" onclick="document.getElementById('foto-post-input').click()">📷 Agregar Foto a tu publicación</button>
+            <button id="btn-publicar-post" class="btn-primario" style="background:#1877f2; width:100%;">Publicar</button>
+        </div>
+    </div>
+
+    <div id="modal-comentarios" class="modal-pantalla">
+        <div class="modal-header"><button id="btn-cerrar-comentarios" class="btn-cerrar-modal">←</button><span>Comentarios</span></div>
+        <div id="lista-comentarios-container"></div>
+        <div class="chat-input-area">
+            <input type="text" id="input-comentario" placeholder="Escribe un comentario...">
+            <button id="btn-enviar-comentario" class="btn-chat-accion" style="background:#1877f2; color:white;">➤</button>
+        </div>
+    </div>
+
+    <div id="notificaciones-modal" class="modal-pantalla">
+        <div class="modal-header"><button id="btn-cerrar-notif-modal" class="btn-cerrar-modal">←</button><span>Notificaciones</span></div>
+        <div id="lista-notificaciones" style="background: white; flex-grow: 1; overflow-y: auto;"></div>
+    </div>
+
+    <div id="seccion-vender" class="modal-pantalla">
+        <div class="modal-header"><button id="btn-cancelar-vender" class="btn-cerrar-modal">←</button><span>Vender un Artículo</span></div>
+        <div class="container" style="overflow-y: auto;">
+            <input type="text" id="titulo-producto" placeholder="Título (Ej. iPhone 13)">
+            <input type="number" id="precio-producto" placeholder="Precio ($)">
+            <input type="number" id="whatsapp-producto" placeholder="Tu WhatsApp para que te contacten (Opcional)">
+            <select id="cat-producto">
+                <option value="">-- Selecciona Categoría --</option>
+                <option value="Vehículos">Vehículos</option>
+                <option value="Electrónica">Electrónica</option>
+                <option value="Muebles">Muebles</option>
+                <option value="Ropa">Ropa</option>
+                <option value="Varios">Varios</option>
+            </select>
+            <textarea id="desc-producto" placeholder="Descripción, detalles..." rows="3"></textarea>
+            <p style="margin-bottom: 5px; font-weight: bold; color: #666;">Agregar Foto:</p>
+            <input type="file" id="foto-input" accept="image/*">
+            <img id="preview" style="display:none; width: 100%; border-radius: 8px; margin-bottom: 10px; max-height: 250px; object-fit: cover;">
+            <button id="btn-publicar-producto" class="btn-verde" style="width: 100%; padding: 12px; border-radius: 8px;">Publicar Ahora</button>
+        </div>
+    </div>
+
+    <div id="detalle-producto-modal" class="modal-pantalla">
+        <div class="modal-header"><button id="btn-cerrar-detalle" class="btn-cerrar-modal">←</button><span>Detalles</span></div>
+        <div class="detalle-scroll">
+            <img id="det-img" style="width: 100%; height: 350px; object-fit: cover; cursor: pointer; background: #000;">
+            <div style="padding: 15px;">
+                <h1 id="det-precio" style="margin: 0 0 5px 0; color: #333;"></h1>
+                <h3 id="det-titulo" style="margin: 0 0 10px 0; font-weight: normal; color: #1c1e21;"></h3>
+                <p id="det-meta" style="color: #65676b; font-size: 13px; margin: 0 0 15px 0; border-bottom: 1px solid #ddd; padding-bottom: 15px;"></p>
+                <h4 style="margin: 0 0 10px 0;">Descripción del vendedor</h4>
+                <p id="det-desc" style="white-space: pre-wrap; font-size: 15px; color: #333; line-height: 1.4;"></p>
+            </div>
+        </div>
+        <div class="detalle-footer" id="det-footer-botones"></div>
+    </div>
+
+    <div id="inbox-modal" class="modal-pantalla">
+        <div class="modal-header"><button id="btn-cerrar-inbox" class="btn-cerrar-modal">←</button><span>Mis Mensajes</span></div>
+        <div id="lista-inbox" style="background: white; flex-grow: 1; overflow-y: auto;"></div>
+    </div>
+
+    <div id="chat-modal" class="modal-pantalla">
+        <div class="modal-header">
+            <button id="btn-cerrar-chat" class="btn-cerrar-modal">←</button>
+            <span id="chat-titulo" style="flex-grow:1; font-size: 16px;">Chat</span>
+            <button id="btn-opciones-chat" class="icon-btn" style="font-size:12px; width:auto; padding:5px 10px; border-radius:8px; color:red; background:#fee2e2; font-weight:bold;">Bloquear</button>
+        </div>
+        <div id="chat-mensajes"></div>
+        <div id="chat-bloqueado-msg" style="display:none; padding:15px; text-align:center; color:#dc2626; background:#fee2e2; font-weight:bold; font-size: 14px;">Este chat está bloqueado.</div>
+        <div class="chat-input-area" id="chat-input-area">
+            <input type="file" id="foto-chat-input" accept="image/*" style="display:none;">
+            <button id="btn-foto-chat" class="btn-chat-accion" style="background:#e4e6eb; color:#333;" onclick="document.getElementById('foto-chat-input').click()">📷</button>
+            <input type="text" id="input-mensaje" placeholder="Escribe un mensaje...">
+            <button id="btn-enviar-msj" class="btn-chat-accion" style="background:#0084ff; color:white;">➤</button>
+        </div>
+    </div>
+
+    <div id="visor-imagen-modal"><button id="btn-cerrar-visor">✖</button><img id="visor-img" src=""></div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
+        import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged, updateProfile, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, serverTimestamp, query, orderBy, onSnapshot, doc, setDoc, getDoc, where, deleteDoc, updateDoc, arrayUnion, arrayRemove, getCountFromServer, limit } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
+        import { getStorage, ref, uploadString, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-storage.js";
+        
+        /* 1. AGREGAMOS LAS IMPORTACIONES PARA LAS NOTIFICACIONES PUSH */
+        import { getMessaging, getToken } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-messaging.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyB-X7qSBOWovg5n2uk2MfhnsqKRnXnNbps",
+            authDomain: "lzcm-ee976.firebaseapp.com",
+            projectId: "lzcm-ee976",
+            storageBucket: "lzcm-ee976.firebasestorage.app",
+            messagingSenderId: "875241050834",
+            appId: "1:875241050834:web:826de7563c719bd78bd30b"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app); const db = getFirestore(app); const storage = getStorage(app); 
+        
+        /* 2. INICIAMOS EL SERVICIO DE MENSAJERÍA */
+        const messaging = getMessaging(app);
+
+        // Variables Globales
+        let imagenComprimidaBase64 = ""; let imagenPostBase64 = ""; let nuevaFotoPerfilBase64 = "";
+        let chatIdActual = ""; let postIdComentariosActual = ""; let postParaCompartir = ""; 
+        let usuarioMencionadoId = ""; 
+        
+        let unsubPosts = null; let unsubProds = null; let unsubInbox = null; let unsubNotif = null;
+        let unsubscribeChat = null; let unsubscribeChatMetadata = null; let unsubscribeComentarios = null;
+        let productosGlobales = []; let postsGlobales = []; let categoriaActiva = "Todos";
+        
+        // Paginación de Posts
+        let limitePosts = 15; let cargandoMasPosts = false;
+
+        // ALERTS & FORMATS
+        window.mostrarAlerta = function(mensaje) { document.getElementById('alerta-texto').innerText = mensaje; document.getElementById('modal-alerta').style.display = 'flex'; }
+        document.getElementById('btn-alerta-ok').addEventListener('click', () => { document.getElementById('modal-alerta').style.display = 'none'; });
+        window.mostrarConfirmacion = function(mensaje, callbackAceptar) {
+            document.getElementById('confirmacion-texto').innerText = mensaje; document.getElementById('modal-confirmacion').style.display = 'flex';
+            document.getElementById('btn-confirm-ok').onclick = () => { document.getElementById('modal-confirmacion').style.display = 'none'; callbackAceptar(); };
+            document.getElementById('btn-confirm-cancel').onclick = () => { document.getElementById('modal-confirmacion').style.display = 'none'; };
+        }
+
+        function tiempoRelativo(fecha) {
+            if (!fecha) return "Justo ahora";
+            const segundos = Math.floor((new Date() - fecha.toDate()) / 1000);
+            if (segundos < 60) return "Justo ahora";
+            const min = Math.floor(segundos / 60);
+            if (min < 60) return `Hace ${min} min`;
+            const horas = Math.floor(min / 60);
+            if (horas < 24) return `Hace ${horas} h`;
+            const dias = Math.floor(horas / 24);
+            if (dias === 1) return "Ayer";
+            if (dias < 7) return `Hace ${dias} d`;
+            return fecha.toDate().toLocaleDateString();
+        }
+
+        function comprimirImagen(file, callback) {
+            const reader = new FileReader(); reader.onload = function(e) {
+                const img = new Image(); img.onload = function() {
+                    const canvas = document.createElement('canvas'); const max_width = 800; let scaleSize = max_width / img.width; if(scaleSize > 1) scaleSize = 1; 
+                    canvas.width = img.width * scaleSize; canvas.height = img.height * scaleSize;
+                    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+                    callback(canvas.toDataURL("image/jpeg", 0.5));
+                }; img.src = e.target.result;
+            }; reader.readAsDataURL(file);
+        }
+
+        /* 3. FUNCIÓN PARA REGISTRAR EL TOKEN DEL USUARIO EN LA BASE DE DATOS */
+        async function registrarTokenNotificaciones(userId) {
+            try {
+                // Pedimos permiso al usuario para mostrar notificaciones
+                const permission = await Notification.requestPermission();
+                
+                if (permission === 'granted') {
+                    // Si dice que sí, obtenemos su Token usando tu llave VAPID
+                    const currentToken = await getToken(messaging, {
+                        vapidKey: "BIBclkZKW_Xlnr7SHoUBke8vxZ5Se8Ign7VfgQRrd9JF1MnNgygKbkmr1d9BOGnhvtOUPvdVXvkMUsBv4Gw4RHQ"
+                    });
+
+                    if (currentToken) {
+                        // Guardamos el token en la base de datos de este usuario (para que Node lo lea)
+                        await setDoc(doc(db, "usuarios", userId), { fcmToken: currentToken }, { merge: true });
+                        console.log("Token de notificaciones guardado exitosamente.");
+                    }
+                } else {
+                    console.log("El usuario no dio permiso para las notificaciones push.");
+                }
+            } catch (error) {
+                console.error("Error al obtener token de notificaciones:", error);
+            }
+        }
+
+        // --- SISTEMA: DESLIZAR PARA ACTUALIZAR (SOFT REFRESH) ---
+        let touchStartY = 0; const ptrContainer = document.getElementById('ptr-container');
+        window.addEventListener('touchstart', e => { if (window.scrollY === 0) touchStartY = e.touches[0].pageY; }, {passive: true});
+        window.addEventListener('touchmove', e => {
+            if (window.scrollY === 0 && touchStartY > 0) {
+                let currentY = e.touches[0].pageY;
+                if (currentY > touchStartY) {
+                    let pullDistance = currentY - touchStartY;
+                    if (pullDistance > 60) { pullDistance = 60; ptrContainer.innerText = "↻ Suelta para actualizar"; }
+                    else { ptrContainer.innerText = "↓ Arrastra para actualizar"; }
+                    ptrContainer.style.height = pullDistance + 'px';
+                }
+            }
+        }, {passive: true});
+        window.addEventListener('touchend', e => {
+            if (ptrContainer.clientHeight >= 50) {
+                ptrContainer.innerText = "↻ Actualizando...";
+                if(auth.currentUser) { cargarPostsEnTiempoReal(); cargarProductosEnTiempoReal(); cargarInbox(); cargarNotificaciones(); }
+                setTimeout(() => { ptrContainer.style.height = '0'; touchStartY = 0; }, 800); 
+            } else { ptrContainer.style.height = '0'; touchStartY = 0; }
+        });
+
+        // --- SISTEMA: SCROLL INFINITO DE PUBLICACIONES ---
+        window.addEventListener('scroll', () => {
+            if(document.getElementById('feed-view').style.display !== 'none') {
+                if ((window.innerHeight + window.scrollY) >= document.body.offsetHeight - 200) {
+                    if(!cargandoMasPosts && postsGlobales.length >= limitePosts) {
+                        cargandoMasPosts = true; document.getElementById('loading-more-posts').style.display = 'block';
+                        setTimeout(() => { limitePosts += 15; cargarPostsEnTiempoReal(); }, 800);
+                    }
+                }
+            }
+        });
+
+        // --- TABS ---
+        function cambiarTab(tab) {
+            document.getElementById('feed-view').style.display = 'none'; document.getElementById('marketplace-view').style.display = 'none'; document.getElementById('perfil-view').style.display = 'none';
+            document.getElementById('tab-feed').classList.remove('activo'); document.getElementById('tab-market').classList.remove('activo'); document.getElementById('tab-perfil').classList.remove('activo');
+            if (tab === 'feed') { document.getElementById('feed-view').style.display = 'block'; document.getElementById('tab-feed').classList.add('activo'); document.getElementById('titulo-header').innerText = "Publicaciones"; } 
+            else if (tab === 'market') { document.getElementById('marketplace-view').style.display = 'block'; document.getElementById('tab-market').classList.add('activo'); document.getElementById('titulo-header').innerText = "Marketplace"; } 
+            else if (tab === 'perfil') { document.getElementById('perfil-view').style.display = 'block'; document.getElementById('tab-perfil').classList.add('activo'); document.getElementById('titulo-header').innerText = "Mi Perfil"; }
+        }
+        document.getElementById('tab-feed').addEventListener('click', () => cambiarTab('feed')); document.getElementById('tab-market').addEventListener('click', () => cambiarTab('market')); document.getElementById('tab-perfil').addEventListener('click', () => cambiarTab('perfil'));
+
+        // --- AUTENTICACIÓN Y CARGA INICIAL ---
+        document.getElementById('btn-register').addEventListener('click', () => {
+            const email = document.getElementById('email-input').value; const password = document.getElementById('password-input').value; const nombre = document.getElementById('username-input').value;
+            if(!nombre) { mostrarAlerta("Por favor, ingresa un Nombre o Apodo."); return; }
+            if(password.length < 6) { mostrarAlerta("La contraseña debe tener al menos 6 caracteres."); return; }
+            document.getElementById('loader-global').style.display = 'flex';
+            createUserWithEmailAndPassword(auth, email, password).then((userCred) => updateProfile(userCred.user, { displayName: nombre })).catch((e) => { document.getElementById('loader-global').style.display = 'none'; mostrarAlerta("Error: " + e.message); });
+        });
+
+        document.getElementById('btn-login').addEventListener('click', () => { 
+            const email = document.getElementById('email-input').value; const password = document.getElementById('password-input').value;
+            if(!email || !password) { mostrarAlerta("Por favor, ingresa tu correo y contraseña."); return; }
+            document.getElementById('loader-global').style.display = 'flex';
+            signInWithEmailAndPassword(auth, email, password).catch(() => { document.getElementById('loader-global').style.display = 'none'; mostrarAlerta("Correo o contraseña incorrectos."); }); 
+        });
+
+        document.getElementById('btn-recuperar').addEventListener('click', () => { const email = document.getElementById('email-input').value.trim(); if(!email) { mostrarAlerta("Escribe tu correo en la casilla primero."); return; } sendPasswordResetEmail(auth, email).then(() => mostrarAlerta("¡Enlace enviado!")).catch(() => mostrarAlerta("Error al enviar enlace.")); });
+        document.getElementById('btn-logout').addEventListener('click', () => signOut(auth));
+
+        onAuthStateChanged(auth, async (user) => {
+            if (user) { 
+                document.getElementById('login-section').style.display = 'none'; document.getElementById('main-app').style.display = 'block'; 
+                const docSnap = await getDoc(doc(db, "usuarios", user.uid));
+                let nombreDisplay = user.displayName || "Usuario"; let bioDisplay = ""; let fotoDisplay = user.photoURL || "";
+
+                if (docSnap.exists()) { nombreDisplay = docSnap.data().nombre || nombreDisplay; bioDisplay = docSnap.data().bio || ""; fotoDisplay = docSnap.data().foto || fotoDisplay; }
+
+                const avatarHTML = fotoDisplay ? `<img src="${fotoDisplay}">` : nombreDisplay.charAt(0).toUpperCase();
+                document.getElementById('mi-avatar-feed').innerHTML = avatarHTML; document.getElementById('preview-avatar-perfil').innerHTML = avatarHTML;
+                document.getElementById('input-perfil-nombre').value = nombreDisplay; document.getElementById('input-perfil-bio').value = bioDisplay;
+
+                cargarPostsEnTiempoReal(); cargarProductosEnTiempoReal(); cargarInbox(); cargarNotificaciones();
+                
+                /* 4. LLAMAMOS A LA FUNCIÓN DE NOTIFICACIONES AL ENTRAR */
+                registrarTokenNotificaciones(user.uid);
+
+            } else { 
+                document.getElementById('loader-global').style.display = 'none';
+                document.getElementById('login-section').style.display = 'block'; document.getElementById('main-app').style.display = 'none'; 
+            }
+        });
+
+        // --- SISTEMA DE NOTIFICACIONES INTERNAS ---
+        const modalNotif = document.getElementById('notificaciones-modal');
+        document.getElementById('btn-abrir-notif').addEventListener('click', () => modalNotif.style.display = 'flex');
+        document.getElementById('btn-cerrar-notif-modal').addEventListener('click', () => modalNotif.style.display = 'none');
+
+        function cargarNotificaciones() {
+            if(unsubNotif) unsubNotif();
+            const q = query(collection(db, "notificaciones"), where("receptorId", "==", auth.currentUser.uid));
+            
+            unsubNotif = onSnapshot(q, (snapshot) => {
+                const lista = document.getElementById('lista-notificaciones'); lista.innerHTML = ''; let hayNuevas = false;
+                if(snapshot.empty) { lista.innerHTML = '<p style="text-align:center; color:#666; margin-top:20px;">No tienes notificaciones nuevas.</p>'; document.getElementById('badge-campana').style.display = 'none'; return; }
+                
+                let notifsArray = [];
+                snapshot.forEach(docSnap => { notifsArray.push({id: docSnap.id, ...docSnap.data()}); });
+                notifsArray.sort((a,b) => (b.fecha?.toMillis() || 0) - (a.fecha?.toMillis() || 0));
+
+                notifsArray.forEach(data => {
+                    if(!data.leido) hayNuevas = true;
+                    let fStr = tiempoRelativo(data.fecha);
+                    
+                    const div = document.createElement('div'); div.className = `chat-item ${data.leido ? '' : 'nuevo'}`;
+                    const avatar = data.emisorFoto ? `<img src="${data.emisorFoto}" style="width:40px;height:40px;border-radius:50%;object-fit:cover;">` : `<div class="post-avatar" style="width:40px;height:40px;font-size:16px;">${data.emisorNombre.charAt(0).toUpperCase()}</div>`;
+
+                    div.innerHTML = `<div style="margin-right:15px;">${avatar}</div><div style="flex-grow:1;"><p style="margin:0; font-size:14px; color:#050505;"><strong>${data.emisorNombre}</strong> te mencionó en un comentario.</p><p style="margin:0; font-size:12px; color:#65676b;">${fStr}</p></div>`;
+                    div.onclick = async () => { await updateDoc(doc(db, "notificaciones", data.id), { leido: true }); modalNotif.style.display = 'none'; abrirComentarios(data.postId); };
+                    lista.appendChild(div);
+                });
+                document.getElementById('badge-campana').style.display = hayNuevas ? 'block' : 'none';
+            });
+        }
+
+        // --- LÓGICA DE PERFIL PROPIO ---
+        document.getElementById('foto-perfil-input').addEventListener('change', (e) => { if (e.target.files[0]) { comprimirImagen(e.target.files[0], (base64) => { nuevaFotoPerfilBase64 = base64; document.getElementById('preview-avatar-perfil').innerHTML = `<img src="${base64}">`; }); } });
+        document.getElementById('btn-guardar-perfil').addEventListener('click', async () => {
+            const nombre = document.getElementById('input-perfil-nombre').value.trim(); const bio = document.getElementById('input-perfil-bio').value.trim();
+            if(!nombre) { mostrarAlerta("Tu nombre no puede estar vacío."); return; }
+            const btn = document.getElementById('btn-guardar-perfil'); btn.innerText = "Guardando..."; btn.disabled = true;
+
+            try {
+                let fotoFinalUrl = auth.currentUser.photoURL;
+                if (nuevaFotoPerfilBase64) { const imgRef = ref(storage, `perfiles/${auth.currentUser.uid}.jpg`); await uploadString(imgRef, nuevaFotoPerfilBase64, 'data_url'); fotoFinalUrl = await getDownloadURL(imgRef); }
+                await updateProfile(auth.currentUser, { displayName: nombre, photoURL: fotoFinalUrl });
+                await setDoc(doc(db, "usuarios", auth.currentUser.uid), { nombre: nombre, bio: bio, foto: fotoFinalUrl || "" }, { merge: true });
+                const avatarHTML = fotoFinalUrl ? `<img src="${fotoFinalUrl}">` : nombre.charAt(0).toUpperCase(); document.getElementById('mi-avatar-feed').innerHTML = avatarHTML;
+                mostrarAlerta("¡Tu perfil se actualizó correctamente!");
+            } catch(e) { mostrarAlerta("Error al guardar: " + e.message); }
+            btn.innerText = "Guardar Cambios"; btn.disabled = false;
+        });
+
+        // --- VER PERFIL ---
+        window.verPerfil = async function(uid) {
+            document.getElementById('ver-perfil-nombre').innerText = "Cargando..."; document.getElementById('ver-perfil-bio').innerText = ""; document.getElementById('ver-perfil-avatar').innerHTML = "U";
+            const btnMsj = document.getElementById('btn-perfil-mensaje'); btnMsj.style.display = 'none'; document.getElementById('modal-ver-perfil').style.display = 'flex';
+            const docSnap = await getDoc(doc(db, "usuarios", uid)); let nombreUsuario = "Usuario Desconocido";
+            if (docSnap.exists()) {
+                const data = docSnap.data(); nombreUsuario = data.nombre || "Usuario";
+                document.getElementById('ver-perfil-nombre').innerText = nombreUsuario; document.getElementById('ver-perfil-bio').innerText = data.bio || "Este usuario no ha agregado una biografía aún."; document.getElementById('ver-perfil-avatar').innerHTML = data.foto ? `<img src="${data.foto}">` : nombreUsuario.charAt(0).toUpperCase();
+            } else { document.getElementById('ver-perfil-nombre').innerText = nombreUsuario; document.getElementById('ver-perfil-bio').innerText = "Sin información."; }
+            if(uid !== auth.currentUser.uid) { btnMsj.style.display = 'block'; btnMsj.onclick = () => { document.getElementById('modal-ver-perfil').style.display = 'none'; iniciarChat(uid, nombreUsuario); }; }
+        };
+
+        // --- MURO DE PUBLICACIONES ---
+        const modalCrearPost = document.getElementById('seccion-crear-post');
+        document.getElementById('btn-abrir-crear-post').addEventListener('click', () => modalCrearPost.style.display = 'flex');
+        document.getElementById('btn-cancelar-post').addEventListener('click', () => { modalCrearPost.style.display = 'none'; document.getElementById('texto-post').value = ""; document.getElementById('foto-post-input').value = ""; document.getElementById('preview-post').style.display = "none"; imagenPostBase64 = ""; });
+        document.getElementById('foto-post-input').addEventListener('change', (e) => { if (e.target.files[0]) { comprimirImagen(e.target.files[0], (base64) => { imagenPostBase64 = base64; document.getElementById('preview-post').src = base64; document.getElementById('preview-post').style.display = 'block'; }); } });
+
+        const btnPublicarPost = document.getElementById('btn-publicar-post');
+        btnPublicarPost.addEventListener('click', () => {
+            const texto = document.getElementById('texto-post').value.trim(); if(!texto && !imagenPostBase64) { mostrarAlerta("Escribe algo o sube una foto."); return; }
+            btnPublicarPost.innerText = "Subiendo..."; btnPublicarPost.disabled = true; 
+
+            const guardarPostBD = (urlImg) => {
+                const fechaCaducidadPost = new Date(); fechaCaducidadPost.setDate(fechaCaducidadPost.getDate() + 15);
+
+                addDoc(collection(db, "posts"), {
+                    texto: texto, imagen: urlImg, likes: [], comentariosCount: 0, reportes: [],
+                    autorId: auth.currentUser.uid, autorNombre: auth.currentUser.displayName || auth.currentUser.email, autorFoto: auth.currentUser.photoURL || "", 
+                    fecha: serverTimestamp(), fechaExpiracion: fechaCaducidadPost
+                }).then(() => {
+                    document.getElementById('texto-post').value = ""; document.getElementById('foto-post-input').value = ""; document.getElementById('preview-post').style.display = "none"; imagenPostBase64 = ""; btnPublicarPost.innerText = "Publicar"; btnPublicarPost.disabled = false; modalCrearPost.style.display = 'none';
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                }).catch(error => { mostrarAlerta("Error al guardar: " + error.message); btnPublicarPost.innerText = "Publicar"; btnPublicarPost.disabled = false; });
+            };
+
+            if(imagenPostBase64) {
+                uploadString(ref(storage, `posts/${Date.now()}_${auth.currentUser.uid}.jpg`), imagenPostBase64, 'data_url').then((snapshot) => { getDownloadURL(snapshot.ref).then((url) => guardarPostBD(url)).catch(e => { mostrarAlerta(e.message); btnPublicarPost.disabled = false; }); }).catch(e => { mostrarAlerta(e.message); btnPublicarPost.disabled = false; });
+            } else { guardarPostBD(null); }
+        });
+
+        window.toggleVerMas = function(idBtn, idTxt) { const txt = document.getElementById(idTxt); const btn = document.getElementById(idBtn); if (txt.classList.contains('truncado')) { txt.classList.remove('truncado'); btn.innerText = "Ver menos"; } else { txt.classList.add('truncado'); btn.innerText = "Ver más"; } };
+
+        function cargarPostsEnTiempoReal() {
+            if(unsubPosts) unsubPosts();
+            const q = query(collection(db, "posts"), orderBy("fecha", "desc"), limit(limitePosts));
+            unsubPosts = onSnapshot(q, (snapshot) => {
+                document.getElementById('loader-global').style.display = 'none';
+                cargandoMasPosts = false; document.getElementById('loading-more-posts').style.display = 'none';
+
+                const listaPosts = document.getElementById('lista-posts'); listaPosts.innerHTML = ''; postsGlobales = []; 
+                snapshot.forEach((docSnap) => {
+                    const post = docSnap.data(); const postId = docSnap.id; 
+                    
+                    if(post.reportes && post.reportes.length >= 2) return;
+                    if(post.fechaExpiracion && post.fechaExpiracion.toDate() < new Date()) return;
+
+                    postsGlobales.push({id: postId, ...post}); 
+                    const miId = auth.currentUser.uid;
+                    const diLike = post.likes && post.likes.includes(miId); const numLikes = post.likes ? post.likes.length : 0; const numComentarios = post.comentariosCount || 0;
+                    let fechaStr = tiempoRelativo(post.fecha);
+
+                    let textoHTML = "";
+                    if (post.texto) {
+                        if (post.texto.length > 80 || post.texto.split('\n').length > 2) { textoHTML = `<p class="post-texto truncado" id="txt-${postId}">${post.texto}</p><button class="btn-ver-mas" id="btn-vm-${postId}" onclick="toggleVerMas('btn-vm-${postId}', 'txt-${postId}')">Ver más</button>`; } else { textoHTML = `<p class="post-texto">${post.texto}</p>`; }
+                    }
+
+                    const avatarHTML = post.autorFoto ? `<img src="${post.autorFoto}">` : post.autorNombre.charAt(0).toUpperCase();
+
+                    const btnOpciones = post.autorId === auth.currentUser.uid 
+                        ? `<button style="background:none; border:none; font-size:18px; cursor:pointer; color:#666;" onclick="eliminarPost('${postId}')">🗑️</button>`
+                        : `<button style="background:none; border:none; font-size:18px; cursor:pointer; color:#666;" onclick="reportarPost('${postId}')">🚩</button>`;
+
+                    const card = document.createElement('div'); card.className = 'post-card';
+                    card.innerHTML = `
+                        <div class="post-header">
+                            <div class="post-avatar" onclick="verPerfil('${post.autorId}')">${avatarHTML}</div>
+                            <div class="post-info-user">
+                                <p class="post-nombre" onclick="verPerfil('${post.autorId}')">${post.autorNombre}</p>
+                                <p class="post-fecha">${fechaStr}</p>
+                            </div>
+                            <div>${btnOpciones}</div>
+                        </div>
+                        ${textoHTML}
+                        ${post.imagen ? `<img class="post-imagen" src="${post.imagen}" onclick="abrirVisor('${post.imagen}')">` : ''}
+                        
+                        <div class="post-estadisticas">
+                            <span>👍 ${numLikes}</span>
+                            <span style="cursor:pointer; color:#65676b; font-weight:bold;" onclick="abrirComentarios('${postId}')">${numComentarios} comentarios</span>
+                        </div>
+                        <div class="post-acciones">
+                            <button class="btn-post-accion ${diLike ? 'like-activo' : ''}" onclick="toggleLike('${postId}', ${diLike})">${diLike ? '👍 Me gusta' : '👍 Me gusta'}</button>
+                            <button class="btn-post-accion" onclick="abrirComentarios('${postId}')">💬 Comentar</button>
+                            <button class="btn-post-accion" onclick="abrirModalCompartir('${postId}')">↗️ Compartir</button>
+                        </div>
+                    `;
+                    listaPosts.appendChild(card);
+                });
+            });
+        }
+
+        window.eliminarPost = function(postId) { mostrarConfirmacion("¿Seguro que deseas eliminar tu publicación?", () => { deleteDoc(doc(db, "posts", postId)).then(()=> mostrarAlerta("Publicación eliminada.")); }); };
+        window.reportarPost = function(postId) { mostrarConfirmacion("¿Reportar esta publicación por contenido inapropiado?", () => { updateDoc(doc(db, "posts", postId), { reportes: arrayUnion(auth.currentUser.uid) }).then(()=> mostrarAlerta("Reporte registrado.")); }); };
+        window.toggleLike = function(postId, yaDiLike) { const postRef = doc(db, "posts", postId); if(yaDiLike) { updateDoc(postRef, { likes: arrayRemove(auth.currentUser.uid) }); } else { updateDoc(postRef, { likes: arrayUnion(auth.currentUser.uid) }); } };
+
+        // --- COMPARTIR ---
+        window.abrirModalCompartir = function(postId) {
+            const post = postsGlobales.find(p => p.id === postId); if(!post) return;
+            const linkDeTuApp = "https://play.google.com/store/apps/details?id=com.tu.app"; 
+            postParaCompartir = `¡Mira esta publicación de ${post.autorNombre} en nuestra App!\n\n`;
+            if (post.texto) { postParaCompartir += `"${post.texto}"\n\n`; }
+            postParaCompartir += `👇 Únete a la comunidad y mira la publicación completa aquí:\n${linkDeTuApp}`;
+            document.getElementById('modal-compartir').style.display = 'flex';
+        };
+        document.getElementById('btn-share-whatsapp').addEventListener('click', () => { window.location.href = "whatsapp://send?text=" + encodeURIComponent(postParaCompartir); document.getElementById('modal-compartir').style.display = 'none'; });
+        document.getElementById('btn-share-copiar').addEventListener('click', () => { navigator.clipboard.writeText(postParaCompartir).then(() => { document.getElementById('modal-compartir').style.display = 'none'; mostrarAlerta("¡Texto y enlace copiados!"); }).catch(err => { mostrarAlerta("No se pudo copiar automáticamente."); }); });
+
+        // --- COMENTARIOS ---
+        const modalComentarios = document.getElementById('modal-comentarios');
+        
+        window.abrirComentarios = function(postId) {
+            postIdComentariosActual = postId; modalComentarios.style.display = 'flex';
+            const contenedor = document.getElementById('lista-comentarios-container');
+            if(unsubscribeComentarios) unsubscribeComentarios();
+            const q = query(collection(db, "posts", postId, "comentarios"), orderBy("fecha", "asc"));
+            
+            unsubscribeComentarios = onSnapshot(q, (snapshot) => {
+                contenedor.innerHTML = '';
+                if(snapshot.empty) { contenedor.innerHTML = '<p style="text-align:center; color:#666; margin-top:20px;">Sé el primero en comentar.</p>'; }
+                
+                snapshot.forEach(docSnap => {
+                    const com = docSnap.data(); const comId = docSnap.id;
+                    let fStr = tiempoRelativo(com.fecha);
+                    const avatarComHTML = com.autorFoto ? `<img src="${com.autorFoto}">` : com.autorNombre.charAt(0).toUpperCase();
+                    const miId = auth.currentUser.uid;
+                    const diLikeCom = com.likes && com.likes.includes(miId); const numLikesCom = com.likes ? com.likes.length : 0;
+
+                    let textoFormateado = com.texto; if(textoFormateado) { textoFormateado = textoFormateado.replace(/(@\S+)/g, '<span class="tag-azul">$1</span>'); }
+
+                    const btnEliminarCom = com.autorId === miId ? `<button class="btn-com-accion" style="color:#dc2626;" onclick="eliminarComentario('${postId}', '${comId}')">Eliminar</button>` : '';
+
+                    const div = document.createElement('div'); div.className = 'comentario-wrapper';
+                    div.innerHTML = `
+                        <div class="post-avatar" style="width:35px; height:35px; font-size:14px; flex-shrink:0; cursor:pointer;" onclick="verPerfil('${com.autorId}')">${avatarComHTML}</div>
+                        <div class="comentario-cuerpo">
+                            <div class="comentario-burbuja">
+                                <p class="comentario-autor" onclick="verPerfil('${com.autorId}')">${com.autorNombre}</p>
+                                <p class="comentario-texto">${textoFormateado}</p>
+                            </div>
+                            <div class="comentario-acciones">
+                                <span style="font-weight:normal;">${fStr}</span>
+                                <button class="btn-com-accion ${diLikeCom ? 'like-activo' : ''}" onclick="toggleLikeComentario('${postId}', '${comId}', ${diLikeCom})">Me gusta ${numLikesCom > 0 ? ' '+numLikesCom : ''}</button>
+                                <button class="btn-com-accion" onclick="prepararRespuesta('${com.autorNombre}', '${com.autorId}')">Responder</button>
+                                ${btnEliminarCom}
+                            </div>
+                        </div>
+                    `;
+                    contenedor.appendChild(div);
+                });
+                contenedor.scrollTop = contenedor.scrollHeight;
+            });
+        };
+
+        window.toggleLikeComentario = function(postId, comId, yaDiLike) { const comRef = doc(db, "posts", postId, "comentarios", comId); if(yaDiLike) { updateDoc(comRef, { likes: arrayRemove(auth.currentUser.uid) }); } else { updateDoc(comRef, { likes: arrayUnion(auth.currentUser.uid) }); } };
+        
+        window.prepararRespuesta = function(nombreUsuario, autorId) {
+            const input = document.getElementById('input-comentario'); const nombreTag = nombreUsuario.replace(/\s+/g, '');
+            usuarioMencionadoId = autorId; input.value = `@${nombreTag} `; input.focus();
+        };
+
+        window.eliminarComentario = function(postId, comId) {
+            mostrarConfirmacion("¿Seguro que deseas eliminar este comentario?", async () => {
+                await deleteDoc(doc(db, "posts", postId, "comentarios", comId));
+                const comentariosSnap = await getCountFromServer(collection(db, "posts", postId, "comentarios"));
+                await updateDoc(doc(db, "posts", postId), { comentariosCount: comentariosSnap.data().count });
+            });
+        };
+
+        document.getElementById('btn-cerrar-comentarios').addEventListener('click', () => { modalComentarios.style.display = 'none'; if(unsubscribeComentarios) unsubscribeComentarios(); postIdComentariosActual = ""; });
+        document.getElementById('btn-enviar-comentario').addEventListener('click', async () => {
+            const texto = document.getElementById('input-comentario').value.trim(); if(!texto || !postIdComentariosActual) return;
+            document.getElementById('input-comentario').value = ""; 
+            
+            await addDoc(collection(db, "posts", postIdComentariosActual, "comentarios"), { texto: texto, autorId: auth.currentUser.uid, autorNombre: auth.currentUser.displayName || auth.currentUser.email, autorFoto: auth.currentUser.photoURL || "", fecha: serverTimestamp(), likes: [] });
+            
+            if (usuarioMencionadoId && usuarioMencionadoId !== auth.currentUser.uid) { 
+                await addDoc(collection(db, "notificaciones"), { receptorId: usuarioMencionadoId, emisorId: auth.currentUser.uid, emisorNombre: auth.currentUser.displayName || auth.currentUser.email, emisorFoto: auth.currentUser.photoURL || "", postId: postIdComentariosActual, tipo: 'mencion', fecha: serverTimestamp(), leido: false });
+            }
+            usuarioMencionadoId = ""; 
+
+            const comentariosSnap = await getCountFromServer(collection(db, "posts", postIdComentariosActual, "comentarios"));
+            await updateDoc(doc(db, "posts", postIdComentariosActual), { comentariosCount: comentariosSnap.data().count });
+        });
+
+        // --- MARKETPLACE ---
+        const seccionVender = document.getElementById('seccion-vender'); const detalleModal = document.getElementById('detalle-producto-modal'); const listaProductos = document.getElementById('lista-productos');
+        document.getElementById('btn-toggle-vender').addEventListener('click', () => seccionVender.style.display = 'flex');
+        document.getElementById('btn-cancelar-vender').addEventListener('click', () => { seccionVender.style.display = 'none'; document.getElementById('foto-input').value = ""; document.getElementById('preview').style.display = "none"; imagenComprimidaBase64 = ""; });
+        document.getElementById('foto-input').addEventListener('change', (e) => { if (e.target.files[0]) { comprimirImagen(e.target.files[0], (base64) => { imagenComprimidaBase64 = base64; document.getElementById('preview').src = base64; document.getElementById('preview').style.display = 'block'; }); } });
+
+        const btnPublicarProd = document.getElementById('btn-publicar-producto');
+        btnPublicarProd.addEventListener('click', () => {
+            const titulo = document.getElementById('titulo-producto').value; const precio = document.getElementById('precio-producto').value; const desc = document.getElementById('desc-producto').value; const cat = document.getElementById('cat-producto').value; const wa = document.getElementById('whatsapp-producto').value.trim();
+            if(!titulo || !precio || !cat || !imagenComprimidaBase64) { mostrarAlerta("Faltan datos o foto."); return; }
+            btnPublicarProd.innerText = "Subiendo..."; btnPublicarProd.disabled = true;
+
+            uploadString(ref(storage, `productos/${Date.now()}_${auth.currentUser.uid}.jpg`), imagenComprimidaBase64, 'data_url').then((snapshot) => {
+                getDownloadURL(snapshot.ref).then((urlSegura) => {
+                    const fechaCaducidad = new Date(); fechaCaducidad.setDate(fechaCaducidad.getDate() + 45); 
+                    addDoc(collection(db, "productos"), { titulo: titulo, precio: precio, descripcion: desc, categoria: cat, whatsapp: wa, imagen: urlSegura, vendedorId: auth.currentUser.uid, vendedorNombre: auth.currentUser.displayName || auth.currentUser.email, fecha: serverTimestamp(), fechaExpiracion: fechaCaducidad, reportes: [] }).then(() => {
+                        mostrarAlerta("¡Producto publicado!"); document.getElementById('titulo-producto').value = ""; document.getElementById('precio-producto').value = ""; document.getElementById('desc-producto').value = ""; document.getElementById('whatsapp-producto').value = ""; document.getElementById('cat-producto').value = ""; document.getElementById('foto-input').value = ""; document.getElementById('preview').style.display = "none"; imagenComprimidaBase64 = ""; btnPublicarProd.innerText = "Publicar Ahora"; btnPublicarProd.disabled = false; seccionVender.style.display = 'none';
+                    });
+                });
+            }).catch((e) => { mostrarAlerta(e.message); btnPublicarProd.innerText = "Publicar Ahora"; btnPublicarProd.disabled = false; });
+        });
+
+        function cargarProductosEnTiempoReal() { 
+            if(unsubProds) unsubProds(); const q = query(collection(db, "productos"), orderBy("fecha", "desc")); 
+            unsubProds = onSnapshot(q, (snapshot) => { productosGlobales = []; snapshot.forEach((doc) => { productosGlobales.push({id: doc.id, ...doc.data()}); }); renderizarProductos(); }); 
+        }
+        function renderizarProductos() {
+            const textoBuscador = document.getElementById('buscador-input').value.toLowerCase(); listaProductos.innerHTML = '';
+            let productosFiltrados = productosGlobales.filter(prod => { if((prod.reportes ? prod.reportes.length : 0) >= 2) return false; return (categoriaActiva === "Todos" || prod.categoria === categoriaActiva) && (prod.titulo.toLowerCase().includes(textoBuscador) || prod.descripcion.toLowerCase().includes(textoBuscador)); });
+            if(productosFiltrados.length === 0) { listaProductos.innerHTML = '<p style="grid-column: span 2; text-align:center; color:#666;">No hay productos.</p>'; return; }
+            productosFiltrados.forEach((data) => { const card = document.createElement('div'); card.className = 'producto-card'; card.setAttribute('data-id', data.id); card.innerHTML = `<img src="${data.imagen}"><div class="producto-info"><p class="producto-precio">$${data.precio}</p><p class="producto-titulo">${data.titulo}</p></div>`; listaProductos.appendChild(card); });
+        }
+        
+        document.getElementById('buscador-input').addEventListener('input', renderizarProductos); document.getElementById('filtro-categorias').addEventListener('click', (e) => { if(e.target.classList.contains('btn-cat')){ document.querySelectorAll('.btn-cat').forEach(b => b.classList.remove('activa')); e.target.classList.add('activa'); categoriaActiva = e.target.getAttribute('data-cat'); renderizarProductos(); } });
+        listaProductos.addEventListener('click', (e) => { const card = e.target.closest('.producto-card'); if(card){ const data = productosGlobales.find(p => p.id === card.getAttribute('data-id')); if(data) abrirDetalles(data); } });
+        document.getElementById('btn-cerrar-detalle').addEventListener('click', () => detalleModal.style.display = 'none');
+        
+        function abrirDetalles(data) {
+            document.getElementById('det-img').src = data.imagen; document.getElementById('det-img').onclick = () => abrirVisor(data.imagen); document.getElementById('det-precio').textContent = "$" + data.precio; document.getElementById('det-titulo').textContent = data.titulo; document.getElementById('det-meta').textContent = `Vendido por ${data.vendedorNombre} • ${data.categoria}`; document.getElementById('det-desc').textContent = data.descripcion;
+            const footer = document.getElementById('det-footer-botones');
+            const btnWa = data.whatsapp ? `<button class="btn-accion-prod btn-verde" onclick="window.location.href='https://wa.me/${data.whatsapp}'" style="margin-bottom:10px;">📲 WhatsApp</button>` : '';
+            if (data.vendedorId === auth.currentUser.uid) { footer.innerHTML = `<button class="btn-accion-prod btn-eliminar" onclick="eliminarProducto('${data.id}')">🗑️ Eliminar Publicación</button>`; } else { footer.innerHTML = `${btnWa}<button class="btn-accion-prod btn-mensaje" onclick="iniciarChat('${data.vendedorId}', '${data.vendedorNombre}')" style="margin-bottom:10px;">✉️ Enviar Mensaje</button><button class="btn-accion-prod btn-reportar" onclick="reportarProducto('${data.id}')">🚩 Reportar</button>`; }
+            detalleModal.style.display = 'flex';
+        }
+        
+        window.eliminarProducto = function(id) { mostrarConfirmacion("¿Eliminar esta publicación?", () => { deleteDoc(doc(db, "productos", id)).then(() => { detalleModal.style.display = 'none'; mostrarAlerta("Eliminada."); }); }); };
+        window.reportarProducto = function(idProd) { mostrarConfirmacion("¿Reportar contenido?", () => { updateDoc(doc(db, "productos", idProd), { reportes: arrayUnion(auth.currentUser.uid) }).then(() => { mostrarAlerta("Reporte registrado."); detalleModal.style.display = 'none'; }); }); };
+
+        // --- CHAT PRIVADO ---
+        const inboxModal = document.getElementById('inbox-modal'); const chatModal = document.getElementById('chat-modal'); const chatMensajes = document.getElementById('chat-mensajes');
+        document.getElementById('btn-abrir-inbox').addEventListener('click', () => inboxModal.style.display = 'flex'); document.getElementById('btn-cerrar-inbox').addEventListener('click', () => inboxModal.style.display = 'none');
+        
+        function cargarInbox() {
+            if(unsubInbox) unsubInbox();
+            const q = query(collection(db, "chats"), where("participantes", "array-contains", auth.currentUser.uid));
+            unsubInbox = onSnapshot(q, (snapshot) => {
+                const listaInbox = document.getElementById('lista-inbox'); listaInbox.innerHTML = ''; let hayMensajesNuevos = false;
+                if(snapshot.empty) { listaInbox.innerHTML = '<p style="text-align:center; margin-top:20px; color:#666;">Tu bandeja está vacía.</p>'; document.getElementById('badge-notif').style.display = 'none'; return; }
+                snapshot.forEach((docSnap) => {
+                    const data = docSnap.data(); const miId = auth.currentUser.uid; const idOtro = data.participantes[0] === miId ? data.participantes[1] : data.participantes[0];
+                    const nombreOtro = data.nombres[idOtro] || "Usuario"; const esNuevo = data.noLeidoPor === miId; if(esNuevo) hayMensajesNuevos = true;
+                    const divChat = document.createElement('div'); divChat.className = esNuevo ? "chat-item nuevo" : "chat-item"; divChat.setAttribute('data-chatid', docSnap.id); divChat.setAttribute('data-nombre', nombreOtro);
+                    divChat.innerHTML = `<strong>${esNuevo ? "🟢 Nuevo mensaje de " : "💬 Conversación con "}${nombreOtro}</strong>`; listaInbox.appendChild(divChat);
+                });
+                document.getElementById('badge-notif').style.display = hayMensajesNuevos ? 'block' : 'none';
+            });
+        }
+        
+        window.iniciarChat = async function(idOtroUsuario, nombreOtroUsuario) {
+            const miId = auth.currentUser.uid; chatIdActual = miId < idOtroUsuario ? miId + "_" + idOtroUsuario : idOtroUsuario + "_" + miId;
+            await setDoc(doc(db, "chats", chatIdActual), { participantes: [miId, idOtroUsuario], nombres: { [miId]: auth.currentUser.displayName || auth.currentUser.email, [idOtroUsuario]: nombreOtroUsuario } }, { merge: true }); 
+            document.getElementById('chat-titulo').textContent = nombreOtroUsuario; detalleModal.style.display = 'none'; chatModal.style.display = 'flex'; 
+            cargarMensajes(chatIdActual);
+
+            if(unsubscribeChatMetadata) unsubscribeChatMetadata();
+            unsubscribeChatMetadata = onSnapshot(doc(db, "chats", chatIdActual), (docSnap) => {
+                if(docSnap.exists()){
+                    const data = docSnap.data(); const bloqueado = data.bloqueadoPor && data.bloqueadoPor.length > 0; const loBloqueeYo = data.bloqueadoPor && data.bloqueadoPor.includes(miId);
+                    const inputArea = document.getElementById('chat-input-area'); const msgBloqueado = document.getElementById('chat-bloqueado-msg'); const btnBloquear = document.getElementById('btn-opciones-chat');
+
+                    if(bloqueado) { inputArea.style.display = 'none'; msgBloqueado.style.display = 'block'; if(loBloqueeYo) { btnBloquear.style.display = 'block'; btnBloquear.innerText = "Desbloquear"; btnBloquear.style.background = "#d1fae5"; btnBloquear.style.color = "#059669"; btnBloquear.onclick = () => toggleBloqueoChat(false); msgBloqueado.innerText = "Has bloqueado a este usuario."; } else { btnBloquear.style.display = 'none'; msgBloqueado.innerText = "No puedes responder a esta conversación."; }
+                    } else { inputArea.style.display = 'flex'; msgBloqueado.style.display = 'none'; btnBloquear.style.display = 'block'; btnBloquear.innerText = "Bloquear"; btnBloquear.style.background = "#fee2e2"; btnBloquear.style.color = "red"; btnBloquear.onclick = () => toggleBloqueoChat(true); }
+                }
+            });
+        };
+
+        window.toggleBloqueoChat = async function(bloquear) { if(!chatIdActual) return; if(bloquear) { mostrarConfirmacion("¿Bloquear a este usuario?", async () => { await updateDoc(doc(db, "chats", chatIdActual), { bloqueadoPor: arrayUnion(auth.currentUser.uid) }); }); } else { await updateDoc(doc(db, "chats", chatIdActual), { bloqueadoPor: arrayRemove(auth.currentUser.uid) }); } };
+
+        document.getElementById('lista-inbox').addEventListener('click', (e) => { const chatItem = e.target.closest('.chat-item'); if(chatItem){ chatIdActual = chatItem.getAttribute('data-chatid'); document.getElementById('chat-titulo').textContent = chatItem.getAttribute('data-nombre'); inboxModal.style.display = 'none'; chatModal.style.display = 'flex'; cargarMensajes(chatIdActual); } });
+        document.getElementById('btn-cerrar-chat').addEventListener('click', () => { chatModal.style.display = 'none'; if(unsubscribeChat) unsubscribeChat(); if(unsubscribeChatMetadata) unsubscribeChatMetadata(); });
+
+        function cargarMensajes(chatId) {
+            setDoc(doc(db, "chats", chatId), { noLeidoPor: "" }, { merge: true }).catch(e => console.log(e));
+            const q = query(collection(db, "chats", chatId, "mensajes"), orderBy("fecha", "asc"));
+            unsubscribeChat = onSnapshot(q, (snapshot) => {
+                chatMensajes.innerHTML = '';
+                snapshot.forEach((doc) => {
+                    const msg = doc.data(); const esMio = msg.emisorId === auth.currentUser.uid;
+                    const divMsg = document.createElement('div'); divMsg.className = `msj ${esMio ? 'msj-mio' : 'msj-otro'}`;
+                    if(msg.imagen){ const img = document.createElement('img'); img.src = msg.imagen; img.onclick = () => abrirVisor(msg.imagen); divMsg.appendChild(img); } else { divMsg.textContent = msg.texto; }
+                    chatMensajes.appendChild(divMsg);
+                });
+                chatMensajes.scrollTop = chatMensajes.scrollHeight;
+            });
+        }
+        function obtenerReceptorId() { const ids = chatIdActual.split('_'); return ids[0] === auth.currentUser.uid ? ids[1] : ids[0]; }
+        
+        document.getElementById('btn-enviar-msj').addEventListener('click', async () => {
+            const texto = document.getElementById('input-mensaje').value.trim(); if(!texto || !chatIdActual) return;
+            const fechaCaducidadChat = new Date(); fechaCaducidadChat.setDate(fechaCaducidadChat.getDate() + 30); 
+            await addDoc(collection(db, "chats", chatIdActual, "mensajes"), { texto: texto, emisorId: auth.currentUser.uid, fecha: serverTimestamp(), fechaExpiracion: fechaCaducidadChat });
+            await setDoc(doc(db, "chats", chatIdActual), { noLeidoPor: obtenerReceptorId() }, { merge: true }); document.getElementById('input-mensaje').value = ""; 
+        });
+        document.getElementById('foto-chat-input').addEventListener('change', (e) => {
+            if (e.target.files[0] && chatIdActual) {
+                comprimirImagen(e.target.files[0], (base64) => { uploadString(ref(storage, `chats/${Date.now()}_${auth.currentUser.uid}.jpg`), base64, 'data_url').then((snapshot) => { getDownloadURL(snapshot.ref).then((url) => { const fechaCad = new Date(); fechaCad.setDate(fechaCad.getDate() + 30); addDoc(collection(db, "chats", chatIdActual, "mensajes"), { imagen: url, emisorId: auth.currentUser.uid, fecha: serverTimestamp(), fechaExpiracion: fechaCad }); setDoc(doc(db, "chats", chatIdActual), { noLeidoPor: obtenerReceptorId() }, { merge: true }); }); }); }); e.target.value = ""; 
+            }
+        });
+
+        // Visor Global
+        window.abrirVisor = function(src) { document.getElementById('visor-img').src = src; document.getElementById('visor-imagen-modal').style.display = 'flex'; };
+        document.getElementById('btn-cerrar-visor').addEventListener('click', () => document.getElementById('visor-imagen-modal').style.display = 'none');
+    </script>
+</body>
+</html>
